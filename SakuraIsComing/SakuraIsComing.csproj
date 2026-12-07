@@ -1,0 +1,20 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>SakuraIsComing</AssemblyName>
+    <RootNamespace>SakuraIsComing</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <Product>Sakura Is Coming</Product>
+    <Description>Sakura petals drift down and pile up on your windows. Roll them into little hills.</Description>
+    <Authors>SakuraIsComing</Authors>
+    <Copyright>MIT License</Copyright>
+  </PropertyGroup>
+
+</Project>

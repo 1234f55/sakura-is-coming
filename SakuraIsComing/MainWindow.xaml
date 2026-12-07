@@ -1,0 +1,16 @@
+﻿<Window x:Class="SakuraIsComing.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:SakuraIsComing"
+        Title="Sakura Is Coming"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize"
+        WindowStartupLocation="Manual"
+        ShowActivated="False"
+        Focusable="False">
+    <local:SakuraView x:Name="View"/>
+</Window>

@@ -1,0 +1,587 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Media;
+
+namespace SakuraIsComing
+{
+    internal sealed class Petal
+    {
+        public double X;
+        public double Y;
+        public double VX;
+        public double VY;
+        public double Phase;
+        public double PhaseSpeed;
+        public double Sway;
+        public int Layer;
+        public int AngleIdx;
+        public int ColorIdx;
+        public TranslateTransform Transform = new TranslateTransform();
+    }
+
+    /// <summary>
+    /// 一条可以接住花瓣的“边缘”：某个窗口的顶边，或者屏幕底部（任务栏上沿）。
+    /// 高度按 x 方向切成小格子，各自记高度，画出来就是起伏的花瓣堆。
+    /// </summary>
+    internal sealed class Surface
+    {
+        public IntPtr Hwnd;
+        public double Left;
+        public double Right;
+        public double Y;
+        public double[] Heights = Array.Empty<double>();
+
+        public const double BinWidth = 7.0;
+        public const double MaxHeight = 90.0;
+
+        public int Bins => Heights.Length;
+
+        public void Resize()
+        {
+            int needed = Math.Max(1, (int)Math.Ceiling((Right - Left) / BinWidth));
+            if (needed == Heights.Length) return;
+
+            var old = Heights;
+            Heights = new double[needed];
+            int copy = Math.Min(needed, old.Length);
+            Array.Copy(old, Heights, copy);
+        }
+    }
+
+    internal struct MouseState
+    {
+        public double X;
+        public double Y;
+        public double Speed;
+        public bool LeftDown;
+        public bool Outside;
+    }
+
+    internal sealed class SakuraWorld
+    {
+        private const double WindDuration = 2.4;
+        private const double GatherRadius = 46;
+
+        private readonly List<Petal> _petals = new List<Petal>(1024);
+        private readonly List<Surface> _surfaces = new List<Surface>();
+        private readonly Random _rng = new Random();
+        private readonly Drawing[][][] _sprites;
+        private readonly Brush[] _pileBrushes;
+
+        private double _windTime;
+        private int _windDir = 1;
+
+        public double Width { get; private set; } = 1920;
+        public double Height { get; private set; } = 1080;
+        public int TargetCount { get; set; } = 500;
+
+        private static readonly Color[] Palette =
+        {
+            Color.FromRgb(0xFF, 0xD3, 0xDE),
+            Color.FromRgb(0xFF, 0xB8, 0xC6),
+            Color.FromRgb(0xFA, 0xC6, 0xD6),
+            Color.FromRgb(0xFF, 0xE8, 0xEF),
+            Color.FromRgb(0xF5, 0xA5, 0xB9)
+        };
+
+        private static readonly double[] LayerSize = { 4.2, 6.4, 8.8, 11.5 };
+        private static readonly double[] LayerAlpha = { 0.55, 0.72, 0.88, 0.97 };
+        private static readonly double[] LayerWeight = { 0.34, 0.30, 0.22, 0.14 };
+        private static readonly double[] Angles = { 0, 40, 80, 130, 170 };
+
+        public SakuraWorld()
+        {
+            _sprites = BuildSprites();
+            _pileBrushes = BuildPileBrushes();
+        }
+
+        public void SetBounds(double width, double height)
+        {
+            Width = Math.Max(320, width);
+            Height = Math.Max(240, height);
+            EnsureCount(TargetCount);
+        }
+
+        public void EnsureCount(int count)
+        {
+            while (_petals.Count > count) _petals.RemoveAt(_petals.Count - 1);
+            while (_petals.Count < count) _petals.Add(CreatePetal(true));
+        }
+
+        public void ClearAll()
+        {
+            foreach (var s in _surfaces)
+            {
+                for (int i = 0; i < s.Bins; i++) s.Heights[i] = 0;
+            }
+
+            foreach (var p in _petals) Respawn(p, true);
+        }
+
+        public void TriggerWind(int direction)
+        {
+            _windTime = WindDuration;
+            _windDir = direction >= 0 ? 1 : -1;
+        }
+
+        public bool IsWinding => _windTime > 0;
+
+        // ---------------------------------------------------------------- update
+
+        public void Update(double dt, MouseState mouse)
+        {
+            if (dt <= 0) return;
+            dt = Math.Min(dt, 0.05);
+
+            double wind = 0;
+            if (_windTime > 0)
+            {
+                _windTime -= dt;
+                double progress = 1 - Math.Max(0, _windTime) / WindDuration;
+                wind = Math.Sin(Math.PI * Math.Clamp(progress, 0, 1));
+            }
+
+            UpdatePetals(dt, wind);
+
+            if (wind > 0.01) BlowPiles(dt, wind);
+            else if (mouse.Speed > 35) GatherPile(dt, mouse);
+
+            Avalanche();
+        }
+
+        private void UpdatePetals(double dt, double wind)
+        {
+            for (int i = 0; i < _petals.Count; i++)
+            {
+                var p = _petals[i];
+
+                p.Phase += p.PhaseSpeed * dt;
+                double swaySpeed = Math.Cos(p.Phase) * p.Sway;
+
+                p.X += (p.VX + swaySpeed) * dt;
+                p.Y += p.VY * dt;
+
+                if (wind > 0.01)
+                {
+                    p.X += _windDir * 1500 * wind * dt;
+                    p.Y -= 90 * wind * dt;
+                }
+
+                if (TryDeposit(p))
+                {
+                    Respawn(p, false);
+                    continue;
+                }
+
+                if (p.Y > Height + 60 || p.X < -160 || p.X > Width + 160)
+                {
+                    Respawn(p, false);
+                }
+            }
+        }
+
+        private bool TryDeposit(Petal p)
+        {
+            for (int s = 0; s < _surfaces.Count; s++)
+            {
+                var surf = _surfaces[s];
+                if (p.X < surf.Left || p.X > surf.Right) continue;
+
+                int bin = (int)((p.X - surf.Left) / Surface.BinWidth);
+                if (bin < 0 || bin >= surf.Bins) continue;
+
+                double top = surf.Y - surf.Heights[bin];
+                if (p.Y >= top && p.Y <= top + 26)
+                {
+                    // 这一处已经堆满，就让花瓣继续往下落，最终落到地面
+                    if (surf.Heights[bin] >= Surface.MaxHeight - 1) return false;
+
+                    surf.Heights[bin] = Math.Min(Surface.MaxHeight, surf.Heights[bin] + 0.75);
+                    Spread(surf, bin, 0.35);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static void Spread(Surface surf, int bin, double amount)
+        {
+            if (bin > 0) surf.Heights[bin - 1] = Math.Min(Surface.MaxHeight, surf.Heights[bin - 1] + amount);
+            if (bin < surf.Bins - 1) surf.Heights[bin + 1] = Math.Min(Surface.MaxHeight, surf.Heights[bin + 1] + amount);
+        }
+
+        /// <summary>坡度限制：堆得太尖就往两边塌，看起来才像花瓣而不是针。</summary>
+        private void Avalanche()
+        {
+            for (int s = 0; s < _surfaces.Count; s++)
+            {
+                var surf = _surfaces[s];
+                for (int i = 0; i < surf.Bins - 1; i++)
+                {
+                    double diff = surf.Heights[i] - surf.Heights[i + 1];
+                    if (diff > 5)
+                    {
+                        double move = (diff - 5) * 0.3;
+                        surf.Heights[i] -= move;
+                        surf.Heights[i + 1] += move;
+                    }
+                }
+            }
+        }
+
+        /// <summary>鼠标划过地面附近，把周围的花瓣拢到指针底下，慢慢堆成一座小丘。</summary>
+        private void GatherPile(double dt, MouseState mouse)
+        {
+            for (int s = 0; s < _surfaces.Count; s++)
+            {
+                var surf = _surfaces[s];
+                if (mouse.X < surf.Left - GatherRadius || mouse.X > surf.Right + GatherRadius) continue;
+                if (mouse.Y < surf.Y - 160 || mouse.Y > surf.Y + 36) continue;
+
+                int center = (int)((mouse.X - surf.Left) / Surface.BinWidth);
+                if (center < 0 || center >= surf.Bins) continue;
+
+                int span = (int)Math.Ceiling(GatherRadius / Surface.BinWidth);
+                double gathered = 0;
+
+                for (int i = center - span; i <= center + span; i++)
+                {
+                    if (i < 0 || i >= surf.Bins) continue;
+
+                    double distance = Math.Abs(i - center) * Surface.BinWidth;
+                    double weight = 1 - distance / GatherRadius;
+                    if (weight <= 0) continue;
+
+                    double take = surf.Heights[i] * Math.Min(1, weight * 2.6 * dt);
+                    surf.Heights[i] -= take;
+                    gathered += take;
+                }
+
+                if (gathered > 0)
+                {
+                    surf.Heights[center] = Math.Min(Surface.MaxHeight, surf.Heights[center] + gathered * 0.82);
+                }
+            }
+        }
+
+        private void BlowPiles(double dt, double strength)
+        {
+            double factor = 1 - Math.Min(0.95, strength * 3.4 * dt);
+
+            for (int s = 0; s < _surfaces.Count; s++)
+            {
+                var surf = _surfaces[s];
+                for (int i = 0; i < surf.Bins; i++)
+                {
+                    double v = surf.Heights[i] * factor;
+                    surf.Heights[i] = v < 0.15 ? 0 : v;
+                }
+            }
+        }
+
+        private Petal CreatePetal(bool scatter)
+        {
+            int layer = PickLayer();
+            var p = new Petal
+            {
+                Layer = layer,
+                AngleIdx = _rng.Next(Angles.Length),
+                ColorIdx = _rng.Next(Palette.Length),
+                Phase = _rng.NextDouble() * Math.PI * 2,
+                PhaseSpeed = 0.7 + _rng.NextDouble() * 1.1,
+                Sway = 14 + layer * 16,
+                VY = 48 + layer * 26 + _rng.NextDouble() * 32,
+                VX = (_rng.NextDouble() - 0.5) * 18
+            };
+
+            p.X = _rng.NextDouble() * Width;
+            p.Y = scatter ? _rng.NextDouble() * Height : -20 - _rng.NextDouble() * 160;
+            return p;
+        }
+
+        private void Respawn(Petal p, bool scatter)
+        {
+            p.X = _rng.NextDouble() * Width;
+            p.Y = scatter ? _rng.NextDouble() * Height : -20 - _rng.NextDouble() * 200;
+            p.Phase = _rng.NextDouble() * Math.PI * 2;
+        }
+
+        private int PickLayer()
+        {
+            double r = _rng.NextDouble();
+            double acc = 0;
+
+            for (int i = 0; i < LayerWeight.Length; i++)
+            {
+                acc += LayerWeight[i];
+                if (r <= acc) return i;
+            }
+
+            return LayerWeight.Length - 1;
+        }
+
+        // ------------------------------------------------------------- surfaces
+
+        private struct Bounds
+        {
+            public double Left;
+            public double Right;
+            public double Top;
+        }
+
+        public void RefreshSurfaces(double dpiScale, int virtualLeftPx, int virtualTopPx, IntPtr selfHwnd,
+            NativeMethods.RECT trayRect, bool trayAtBottom)
+        {
+            var found = new Dictionary<IntPtr, Bounds>();
+
+            NativeMethods.EnumWindows((hwnd, l) =>
+            {
+                if (!NativeMethods.IsWindowVisible(hwnd)) return true;
+                if (NativeMethods.IsIconic(hwnd)) return true;
+                if (hwnd == selfHwnd) return true;
+
+                long ex = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+                if ((ex & NativeMethods.WS_EX_TOOLWINDOW) != 0) return true;
+
+                var sb = new StringBuilder(256);
+                NativeMethods.GetClassName(hwnd, sb, sb.Capacity);
+                string cls = sb.ToString();
+
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                    cls == "Shell_SecondaryTrayWnd" || cls == "Windows.UI.Core.CoreWindow")
+                {
+                    return true;
+                }
+
+                NativeMethods.RECT r;
+                int hr = NativeMethods.DwmGetWindowAttribute(hwnd, NativeMethods.DWMWA_EXTENDED_FRAME_BOUNDS,
+                    out r, Marshal.SizeOf<NativeMethods.RECT>());
+
+                if (hr != 0 && !NativeMethods.GetWindowRect(hwnd, out r)) return true;
+
+                int width = r.Right - r.Left;
+                int height = r.Bottom - r.Top;
+                if (width < 160 || height < 90) return true;
+
+                double left = Math.Max(0, (r.Left - virtualLeftPx) / dpiScale);
+                double right = Math.Min(Width, (r.Right - virtualLeftPx) / dpiScale);
+                double top = Math.Max(2, (r.Top - virtualTopPx) / dpiScale);
+
+                if (right - left < 140) return true;
+
+                found[hwnd] = new Bounds { Left = left, Right = right, Top = top };
+                return true;
+            }, IntPtr.Zero);
+
+            var alive = new HashSet<IntPtr>();
+
+            foreach (var kv in found)
+            {
+                alive.Add(kv.Key);
+
+                var existing = _surfaces.FirstOrDefault(x => x.Hwnd == kv.Key);
+                if (existing == null)
+                {
+                    var created = new Surface
+                    {
+                        Hwnd = kv.Key,
+                        Left = kv.Value.Left,
+                        Right = kv.Value.Right,
+                        Y = kv.Value.Top
+                    };
+                    created.Resize();
+                    _surfaces.Add(created);
+                    continue;
+                }
+
+                bool moved = Math.Abs(existing.Left - kv.Value.Left) > 2
+                             || Math.Abs(existing.Right - kv.Value.Right) > 2
+                             || Math.Abs(existing.Y - kv.Value.Top) > 2;
+
+                existing.Left = kv.Value.Left;
+                existing.Right = kv.Value.Right;
+                existing.Y = kv.Value.Top;
+                existing.Resize();
+
+                // 窗口被拖动，边缘的花瓣就滑落一部分
+                if (moved) Soften(existing, 0.35);
+            }
+
+            for (int i = _surfaces.Count - 1; i >= 0; i--)
+            {
+                var s = _surfaces[i];
+                if (s.Hwnd != IntPtr.Zero && !alive.Contains(s.Hwnd)) _surfaces.RemoveAt(i);
+            }
+
+            double groundY = Height;
+            if (trayAtBottom)
+            {
+                double trayTop = (trayRect.Top - virtualTopPx) / dpiScale;
+                if (trayTop > Height * 0.5) groundY = Math.Min(Height, trayTop);
+            }
+
+            var ground = _surfaces.FirstOrDefault(x => x.Hwnd == IntPtr.Zero);
+            if (ground == null)
+            {
+                ground = new Surface { Hwnd = IntPtr.Zero, Left = 0, Right = Width, Y = groundY };
+                ground.Resize();
+                _surfaces.Add(ground);
+            }
+            else
+            {
+                bool moved = Math.Abs(ground.Y - groundY) > 2 || Math.Abs(ground.Right - Width) > 2;
+                ground.Left = 0;
+                ground.Right = Width;
+                ground.Y = groundY;
+                ground.Resize();
+                if (moved) Soften(ground, 0.4);
+            }
+        }
+
+        private static void Soften(Surface surf, double factor)
+        {
+            for (int i = 0; i < surf.Bins; i++)
+            {
+                surf.Heights[i] *= factor;
+                if (surf.Heights[i] < 0.2) surf.Heights[i] = 0;
+            }
+        }
+
+        // ----------------------------------------------------------------- draw
+
+        public void Render(DrawingContext dc)
+        {
+            for (int s = 0; s < _surfaces.Count; s++) RenderPile(dc, _surfaces[s]);
+
+            for (int i = 0; i < _petals.Count; i++)
+            {
+                var p = _petals[i];
+                Drawing sprite = _sprites[p.Layer][p.AngleIdx][p.ColorIdx];
+
+                TranslateTransform transform = p.Transform;
+                transform.X = p.X;
+                transform.Y = p.Y;
+
+                dc.PushTransform(transform);
+                dc.DrawDrawing(sprite);
+                dc.Pop();
+            }
+        }
+
+        private void RenderPile(DrawingContext dc, Surface surf)
+        {
+            int bins = surf.Bins;
+            if (bins == 0) return;
+
+            double rx = Surface.BinWidth * 1.55;
+
+            // 底层：连续轮廓，让花堆看起来是一整块而不是一串珠子
+            for (int i = 0; i < bins; i++)
+            {
+                double prev = i > 0 ? surf.Heights[i - 1] : surf.Heights[i];
+                double cur = surf.Heights[i];
+                double next = i < bins - 1 ? surf.Heights[i + 1] : surf.Heights[i];
+                double smooth = (prev + cur * 2 + next) * 0.25;
+
+                if (smooth < 0.8) continue;
+
+                double cx = surf.Left + (i + 0.5) * Surface.BinWidth;
+                dc.DrawEllipse(_pileBrushes[0], null, new Point(cx, surf.Y - smooth * 0.5), rx, smooth * 0.5 + 1.4);
+            }
+
+            // 上层：大小不一的小花瓣团，做出松软碎花的质感
+            for (int i = 0; i < bins; i++)
+            {
+                double h = surf.Heights[i];
+                if (h < 2.5) continue;
+
+                double cx = surf.Left + (i + 0.5) * Surface.BinWidth;
+                double offset = ((i * 37) % 9 - 4) * 0.9;
+                double radius = Surface.BinWidth * (0.55 + ((i * 17) % 5) * 0.11);
+
+                dc.DrawEllipse(_pileBrushes[1 + (i * 3) % 4], null,
+                    new Point(cx + offset, surf.Y - h + radius * 0.55), radius, radius * 0.55);
+            }
+        }
+
+        private static Drawing[][][] BuildSprites()
+        {
+            var result = new Drawing[LayerSize.Length][][];
+
+            for (int l = 0; l < LayerSize.Length; l++)
+            {
+                result[l] = new Drawing[Angles.Length][];
+
+                for (int a = 0; a < Angles.Length; a++)
+                {
+                    result[l][a] = new Drawing[Palette.Length];
+
+                    for (int c = 0; c < Palette.Length; c++)
+                    {
+                        double w = LayerSize[l];
+                        double h = w * 1.35;
+
+                        var geometry = BuildPetalGeometry(w, h);
+                        var brush = new SolidColorBrush(Palette[c]) { Opacity = LayerAlpha[l] };
+                        brush.Freeze();
+
+                        var group = new DrawingGroup();
+                        group.Children.Add(new GeometryDrawing(brush, null, geometry));
+                        group.Transform = new RotateTransform(Angles[a]);
+                        group.Freeze();
+
+                        result[l][a][c] = group;
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        private static Geometry BuildPetalGeometry(double w, double h)
+        {
+            var geometry = new StreamGeometry();
+
+            using (var ctx = geometry.Open())
+            {
+                var top = new Point(0, -h / 2);
+                var bottom = new Point(0, h / 2);
+
+                ctx.BeginFigure(top, true, true);
+                ctx.BezierTo(new Point(w / 2, -h / 5), new Point(w / 2, h / 4), bottom, true, false);
+                ctx.BezierTo(new Point(-w / 2, h / 4), new Point(-w / 2, -h / 5), top, true, false);
+            }
+
+            geometry.Freeze();
+            return geometry;
+        }
+
+        private static Brush[] BuildPileBrushes()
+        {
+            var colors = new[]
+            {
+                Color.FromRgb(0xFF, 0xF0, 0xF4),
+                Color.FromRgb(0xFF, 0xE2, 0xEA),
+                Color.FromRgb(0xFF, 0xD3, 0xDF),
+                Color.FromRgb(0xFF, 0xC2, 0xD3),
+                Color.FromRgb(0xF9, 0xB2, 0xC7)
+            };
+
+            var brushes = new Brush[colors.Length];
+
+            for (int i = 0; i < colors.Length; i++)
+            {
+                var brush = new SolidColorBrush(colors[i]) { Opacity = 0.96 };
+                brush.Freeze();
+                brushes[i] = brush;
+            }
+
+            return brushes;
+        }
+    }
+}
