@@ -10,6 +10,7 @@
     <AssemblyName>SakuraIsComing</AssemblyName>
     <RootNamespace>SakuraIsComing</RootNamespace>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>0.1.0</Version>
     <Product>Sakura Is Coming</Product>
     <Description>Sakura petals drift down and pile up on your windows. Roll them into little hills.</Description>

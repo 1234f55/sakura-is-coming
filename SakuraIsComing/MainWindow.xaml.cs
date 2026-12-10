@@ -97,6 +97,14 @@ namespace SakuraIsComing
                 _lastEnum = now;
             }
 
+            int clicks = Interlocked.Exchange(ref _mouse.PendingClicks, 0);
+            if (clicks > 0)
+            {
+                double clickX = (_mouse.ClickX - _vLeftPx) / _dpi;
+                double clickY = (_mouse.ClickY - _vTopPx) / _dpi;
+                _world.Splash(clickX, clickY);
+            }
+
             int doubleClicks = Interlocked.Exchange(ref _mouse.PendingDoubleClicks, 0);
             if (doubleClicks > 0 && now - _lastWind > 1.0)
             {
@@ -164,6 +172,11 @@ namespace SakuraIsComing
         {
             _world.ClearAll();
             View.InvalidateVisual();
+        }
+
+        public void CallCat()
+        {
+            _world.CallCat();
         }
 
         private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)

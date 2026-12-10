@@ -49,6 +49,9 @@ namespace SakuraIsComing
         public volatile int X;
         public volatile int Y;
         public volatile bool LeftDown;
+        public volatile int ClickX;
+        public volatile int ClickY;
+        public int PendingClicks;
         public int PendingDoubleClicks;
 
         private int _lastDownX;
@@ -89,6 +92,9 @@ namespace SakuraIsComing
                 if (msg == WM_LBUTTONDOWN)
                 {
                     LeftDown = true;
+                    ClickX = info.pt.X;
+                    ClickY = info.pt.Y;
+                    Interlocked.Increment(ref PendingClicks);
                     DetectDoubleClick(info.pt);
                 }
                 else if (msg == WM_LBUTTONUP)
