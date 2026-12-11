@@ -664,8 +664,8 @@ namespace SakuraIsComing
                 Sway = 5 + layer * 5,
                 VY = 48 + layer * 26 + _rng.NextDouble() * 32,
                 VX = (_rng.NextDouble() - 0.5) * 6,
-                Angle = _rng.NextDouble() * 360,
-                Spin = (_rng.NextDouble() - 0.5) * 70
+                Angle = (_rng.NextDouble() - 0.5) * 56,
+                Spin = (_rng.NextDouble() - 0.5) * 52
             };
 
             SpawnPosition(p, scatter);

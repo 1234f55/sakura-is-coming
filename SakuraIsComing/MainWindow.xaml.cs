@@ -43,9 +43,9 @@ namespace SakuraIsComing
         {
             return density switch
             {
-                1 => 280,
-                3 => 900,
-                _ => 520
+                1 => 180,
+                3 => 640,
+                _ => 320
             };
         }
 
