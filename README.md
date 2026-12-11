@@ -4,8 +4,7 @@ Petals drift down over your Windows desktop, settle on the top edge of every win
 
 樱花落满桌面，堆在每一个窗口的上沿，还能用鼠标把它们扫成一座座小丘。
 
-<!-- 录一段 10 秒动图放到 assets/demo.gif，然后把下面这行的注释去掉，这是别人点进仓库第一眼看到的东西 -->
-<!-- ![demo](assets/demo.gif) -->
+![Sakura Is Coming](docs/screenshot.png)
 
 ## What it does
 
@@ -26,9 +25,13 @@ Petals drift down over your Windows desktop, settle on the top edge of every win
 
 ## Download
 
-Windows 10 / 11, x64. Grab `SakuraIsComing.exe` from the Releases page and double-click it. Self-contained — no installer, no .NET runtime needed.
+Windows 10 / 11, x64. Grab `SakuraIsComing-win64.zip` from [Releases](https://github.com/1234f55/sakura-is-coming/releases/latest), unzip it anywhere and run `SakuraIsComing.exe`. Self-contained — no installer, no .NET runtime needed.
 
 Unsigned exe, so SmartScreen may complain the first time: **More info → Run anyway**.
+
+You can also let an agent do it for you:
+
+> 豆包你好，帮我安装 GitHub 上 1234f55/sakura-is-coming，并且创建桌面快捷方式
 
 ## Run from source
 
