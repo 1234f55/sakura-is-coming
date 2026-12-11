@@ -18,4 +18,9 @@
     <Copyright>MIT License</Copyright>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Resource Include="assets\petal.png" />
+    <Resource Include="assets\sakura_tree.png" />
+  </ItemGroup>
+
 </Project>

@@ -8,6 +8,8 @@ namespace SakuraIsComing
     {
         public int Density { get; set; } = 2;
         public bool Paused { get; set; }
+        public bool ShowTree { get; set; } = true;
+        public bool RealisticPetals { get; set; }
 
         private static string FilePath => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),

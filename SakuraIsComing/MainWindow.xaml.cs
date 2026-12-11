@@ -11,6 +11,7 @@ namespace SakuraIsComing
     {
         private readonly SakuraWorld _world = new SakuraWorld();
         private readonly MouseHook _mouse = new MouseHook();
+        private readonly KeyboardHook _keys = new KeyboardHook();
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private readonly Random _rng = new Random();
 
@@ -26,6 +27,7 @@ namespace SakuraIsComing
         private bool _mouseReady;
         private double _lastEnum;
         private double _lastWind = -10;
+        private double _lastKey = -10;
 
         public AppSettings Settings { get; set; } = new AppSettings();
 
@@ -67,12 +69,15 @@ namespace SakuraIsComing
 
             _world.TargetCount = DensityToCount(Settings.Density);
             _world.SetBounds(virtualWidth, virtualHeight);
+            _world.ShowTree = Settings.ShowTree;
+            _world.RealisticPetals = Settings.RealisticPetals;
 
             _handle = new WindowInteropHelper(this).Handle;
             NativeMethods.MakeClickThrough(_handle);
 
             _trayHwnd = NativeMethods.FindWindow("Shell_TrayWnd", null);
             _mouse.Start();
+            _keys.Start();
             RefreshSurfaces();
 
             _lastTime = _clock.Elapsed.TotalSeconds;
@@ -107,6 +112,25 @@ namespace SakuraIsComing
 
             int doubleClicks = Interlocked.Exchange(ref _mouse.PendingDoubleClicks, 0);
             if (doubleClicks > 0 && now - _lastWind > 1.0)
+            {
+                double burstX = (_mouse.ClickX - _vLeftPx) / _dpi;
+                double burstY = (_mouse.ClickY - _vTopPx) / _dpi;
+
+                _world.TriggerWind(_rng.Next(2) == 0 ? -1 : 1);
+                _world.HeartBurst(burstX, burstY);
+                _lastWind = now;
+            }
+
+            // 打字：敲键时花瓣一颤；回车刮一阵小风
+            int presses = Interlocked.Exchange(ref _keys.PendingPresses, 0);
+            if (presses > 0 && now - _lastKey > 0.08)
+            {
+                _world.KeyPulse();
+                _lastKey = now;
+            }
+
+            int enters = Interlocked.Exchange(ref _keys.PendingEnters, 0);
+            if (enters > 0 && now - _lastWind > 1.5)
             {
                 _world.TriggerWind(_rng.Next(2) == 0 ? -1 : 1);
                 _lastWind = now;
@@ -164,6 +188,8 @@ namespace SakuraIsComing
         public void ApplySettings()
         {
             _world.TargetCount = DensityToCount(Settings.Density);
+            _world.ShowTree = Settings.ShowTree;
+            _world.RealisticPetals = Settings.RealisticPetals;
             _world.EnsureCount(_world.TargetCount);
             Settings.Save();
         }
@@ -179,6 +205,7 @@ namespace SakuraIsComing
             _timer?.Stop();
             _timer = null;
             _mouse.Stop();
+            _keys.Stop();
         }
     }
 }

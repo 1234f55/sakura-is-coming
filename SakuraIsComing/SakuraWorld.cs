@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace SakuraIsComing
 {
@@ -18,10 +19,13 @@ namespace SakuraIsComing
         public double Phase;
         public double PhaseSpeed;
         public double Sway;
+        public double Angle;
+        public double Spin;
         public int Layer;
-        public int AngleIdx;
         public int ColorIdx;
+        public bool FromTree;
         public TranslateTransform Transform = new TranslateTransform();
+        public RotateTransform Rotate = new RotateTransform();
     }
 
     /// <summary>
@@ -94,7 +98,6 @@ namespace SakuraIsComing
         public double Spin;
         public double Life;
         public int Layer;
-        public int ColorIdx;
     }
 
     internal struct MouseState
@@ -117,8 +120,6 @@ namespace SakuraIsComing
         private readonly List<FallingPile> _falling = new List<FallingPile>();
         private readonly List<Spark> _sparks = new List<Spark>();
         private readonly Random _rng = new Random();
-        private readonly Drawing[][][] _sprites;
-        private readonly Brush[] _pileBrushes;
 
         private double _windTime;
         private int _windDir = 1;
@@ -130,6 +131,9 @@ namespace SakuraIsComing
         public double Width { get; private set; } = 1920;
         public double Height { get; private set; } = 1080;
         public int TargetCount { get; set; } = 500;
+        public bool ShowTree { get; set; } = true;
+        public bool RealisticPetals { get; set; }
+        public double GroundY { get; private set; } = 1080;
 
         private static readonly Color[] Palette =
         {
@@ -140,15 +144,76 @@ namespace SakuraIsComing
             Color.FromRgb(0xF5, 0xA5, 0xB9)
         };
 
-        private static readonly double[] LayerSize = { 4.2, 6.4, 8.8, 11.5 };
-        private static readonly double[] LayerAlpha = { 0.55, 0.72, 0.88, 0.97 };
+        // 简约款：纯色矢量花瓣，按景深分四档大小
+        private static readonly double[] VectorLayerSize = { 5.2, 7.6, 10.2, 13.4 };
+        private readonly Drawing[][] _vectorArt;
+
+        // 写实款：assets/petal.png，按层预缩放
+        private static readonly double[] LayerSize = { 9, 13, 18, 24 };
+        private static readonly double[] LayerAlpha = { 0.62, 0.78, 0.90, 1.0 };
         private static readonly double[] LayerWeight = { 0.34, 0.30, 0.22, 0.14 };
-        private static readonly double[] Angles = { 0, 40, 80, 130, 170 };
+
+        private readonly Drawing[] _petalArt = Array.Empty<Drawing>();
+        private readonly Drawing? _treeArt;
+        private Size _treeArtSize = new Size(612, 720);
+        private Rect _treeRect;
+        private Rect _treeCrown;
+        private readonly Brush[] _pileBrushes;
+
+        private double _tremor;
 
         public SakuraWorld()
         {
-            _sprites = BuildSprites();
+            _petalArt = LoadPetalArt();
+            _vectorArt = BuildVectorArt();
+            _treeArt = LoadTreeArt();
             _pileBrushes = BuildPileBrushes();
+        }
+
+        private static Drawing[][] BuildVectorArt()
+        {
+            var result = new Drawing[VectorLayerSize.Length][];
+
+            for (int l = 0; l < VectorLayerSize.Length; l++)
+            {
+                result[l] = new Drawing[Palette.Length];
+
+                for (int c = 0; c < Palette.Length; c++)
+                {
+                    double w = VectorLayerSize[l];
+                    double h = w * 1.35;
+
+                    var geometry = BuildPetalGeometry(w, h);
+                    var brush = new SolidColorBrush(Palette[c]);
+                    brush.Freeze();
+
+                    var group = new DrawingGroup();
+                    group.Children.Add(new GeometryDrawing(brush, null, geometry));
+                    group.Freeze();
+
+                    result[l][c] = group;
+                }
+            }
+
+            return result;
+        }
+
+        private static Geometry BuildPetalGeometry(double w, double h)
+        {
+            var geometry = new StreamGeometry();
+
+            using (var ctx = geometry.Open())
+            {
+                var top = new Point(0, -h / 2);
+                var bottom = new Point(0, h / 2);
+
+                ctx.BeginFigure(top, true, true);
+                ctx.BezierTo(new Point(w / 2, -h / 5), new Point(w / 2, h / 4), bottom, true, false);
+                ctx.BezierTo(new Point(-w / 2, h / 4), new Point(-w / 2, -h / 5), top, true, false);
+            }
+
+            geometry.Freeze();
+            return geometry;
         }
 
         private static Brush Frozen(Color color)
@@ -214,7 +279,7 @@ namespace SakuraIsComing
                 wind = Math.Sin(Math.PI * Math.Clamp(progress, 0, 1));
             }
 
-            UpdatePetals(dt, wind);
+            UpdatePetals(dt, wind, mouse);
             UpdateSparks(dt);
             UpdateFalling(dt);
 
@@ -224,7 +289,7 @@ namespace SakuraIsComing
             Avalanche();
         }
 
-        private void UpdatePetals(double dt, double wind)
+        private void UpdatePetals(double dt, double wind, MouseState mouse)
         {
             for (int i = 0; i < _petals.Count; i++)
             {
@@ -235,6 +300,28 @@ namespace SakuraIsComing
 
                 p.X += (p.VX + swaySpeed) * dt;
                 p.Y += p.VY * dt;
+                p.Angle += p.Spin * dt;
+                p.VX *= 1 - Math.Min(0.9, 1.6 * dt);
+                p.VY += (p.FromTree ? 34 : 0) * dt;
+
+                // 鼠标靠近时花瓣被推开、打旋，像真的被手拨开一样
+                if (!mouse.Outside)
+                {
+                    double dx = p.X - mouse.X;
+                    double dy = p.Y - mouse.Y;
+                    double d2 = dx * dx + dy * dy;
+                    const double radius = 88;
+
+                    if (d2 < radius * radius)
+                    {
+                        double d = Math.Sqrt(d2) + 0.001;
+                        double f = 1 - d / radius;
+
+                        p.VX += dx / d * f * f * 2600 * dt;
+                        p.VY += dy / d * f * f * 700 * dt;
+                        p.Spin += (dx >= 0 ? 1 : -1) * f * 300 * dt;
+                    }
+                }
 
                 if (wind > 0.01)
                 {
@@ -421,9 +508,51 @@ namespace SakuraIsComing
                 Angle = _rng.NextDouble() * 360,
                 Spin = (_rng.NextDouble() - 0.5) * 520,
                 Life = 1.4 + _rng.NextDouble() * 1.3,
-                Layer = layer,
-                ColorIdx = _rng.Next(Palette.Length)
+                Layer = layer
             });
+        }
+
+        /// <summary>双击时从鼠标位置炸出一颗心形的花瓣。</summary>
+        public void HeartBurst(double cx, double cy)
+        {
+            const int count = 30;
+
+            for (int i = 0; i < count; i++)
+            {
+                if (_sparks.Count >= MaxSparks) break;
+
+                double t = i / (double)count * Math.PI * 2;
+
+                // 经典心形参数方程
+                double hx = 16 * Math.Pow(Math.Sin(t), 3);
+                double hy = -(13 * Math.Cos(t) - 5 * Math.Cos(2 * t) - 2 * Math.Cos(3 * t) - Math.Cos(4 * t));
+
+                _sparks.Add(new Spark
+                {
+                    X = cx,
+                    Y = cy,
+                    VX = hx * 15,
+                    VY = hy * 15,
+                    Angle = _rng.NextDouble() * 360,
+                    Spin = (_rng.NextDouble() - 0.5) * 520,
+                    Life = 1.5 + _rng.NextDouble() * 1.0,
+                    Layer = _rng.Next(1, 3)
+                });
+            }
+        }
+
+        /// <summary>敲键盘时轻轻一下：附近的一小撮花瓣被震得一颤。</summary>
+        public void KeyPulse()
+        {
+            if (_petals.Count == 0) return;
+
+            for (int k = 0; k < 24; k++)
+            {
+                var p = _petals[_rng.Next(_petals.Count)];
+                p.VY -= 26 + _rng.NextDouble() * 46;
+                p.VX += (_rng.NextDouble() - 0.5) * 46;
+                p.Spin += (_rng.NextDouble() - 0.5) * 120;
+            }
         }
 
         private void UpdateSparks(double dt)
@@ -520,25 +649,48 @@ namespace SakuraIsComing
             var p = new Petal
             {
                 Layer = layer,
-                AngleIdx = _rng.Next(Angles.Length),
                 ColorIdx = _rng.Next(Palette.Length),
                 Phase = _rng.NextDouble() * Math.PI * 2,
                 PhaseSpeed = 0.7 + _rng.NextDouble() * 1.1,
                 Sway = 14 + layer * 16,
                 VY = 48 + layer * 26 + _rng.NextDouble() * 32,
-                VX = (_rng.NextDouble() - 0.5) * 18
+                VX = (_rng.NextDouble() - 0.5) * 18,
+                Angle = _rng.NextDouble() * 360,
+                Spin = (_rng.NextDouble() - 0.5) * 150
             };
 
-            p.X = _rng.NextDouble() * Width;
-            p.Y = scatter ? _rng.NextDouble() * Height : -20 - _rng.NextDouble() * 160;
+            SpawnPosition(p, scatter);
             return p;
         }
 
         private void Respawn(Petal p, bool scatter)
         {
-            p.X = _rng.NextDouble() * Width;
-            p.Y = scatter ? _rng.NextDouble() * Height : -20 - _rng.NextDouble() * 200;
             p.Phase = _rng.NextDouble() * Math.PI * 2;
+            SpawnPosition(p, scatter);
+        }
+
+        /// <summary>花瓣从哪里出生：多半从樱花树上飘下来，其余从屏幕上方落下。</summary>
+        private void SpawnPosition(Petal p, bool scatter)
+        {
+            p.FromTree = false;
+
+            if (scatter)
+            {
+                p.X = _rng.NextDouble() * Width;
+                p.Y = _rng.NextDouble() * Height;
+                return;
+            }
+
+            if (ShowTree && !_treeCrown.IsEmpty && _rng.NextDouble() < 0.55)
+            {
+                p.FromTree = true;
+                p.X = _treeCrown.Left + _rng.NextDouble() * _treeCrown.Width;
+                p.Y = _treeCrown.Top + _rng.NextDouble() * _treeCrown.Height;
+                return;
+            }
+
+            p.X = _rng.NextDouble() * Width;
+            p.Y = -20 - _rng.NextDouble() * 200;
         }
 
         private int PickLayer()
@@ -735,6 +887,8 @@ namespace SakuraIsComing
                 if (moved) Soften(ground, 0.4);
             }
 
+            GroundY = groundY;
+            UpdateTreeRect();
             ApplyOcclusion(blockers);
 
             if (Dbg && (++_dbgFrame % 3 == 0))
@@ -789,6 +943,28 @@ namespace SakuraIsComing
             }
         }
 
+        /// <summary>把樱花树摆在左下角，树冠就是花瓣的出生地。</summary>
+        private void UpdateTreeRect()
+        {
+            if (_treeArt == null || !ShowTree)
+            {
+                _treeRect = Rect.Empty;
+                _treeCrown = Rect.Empty;
+                return;
+            }
+
+            double h = Height * 0.40;
+            double w = h * _treeArtSize.Width / _treeArtSize.Height;
+            double bottom = Math.Min(GroundY + 8, Height + 40);
+
+            _treeRect = new Rect(-w * 0.10, bottom - h, w, h);
+            _treeCrown = new Rect(
+                _treeRect.Left + w * 0.16,
+                _treeRect.Top + h * 0.04,
+                w * 0.72,
+                h * 0.48);
+        }
+
         private static void ClearHeights(Surface surf)
         {
             for (int i = 0; i < surf.Bins; i++) surf.Heights[i] = 0;
@@ -807,23 +983,47 @@ namespace SakuraIsComing
 
         public void Render(DrawingContext dc)
         {
+            // 樱花树在最底下，花瓣和花堆都盖在它上面
+            if (ShowTree && _treeArt != null && _treeRect.Width > 1)
+            {
+                dc.PushTransform(new TranslateTransform(_treeRect.X, _treeRect.Y));
+                dc.PushTransform(new ScaleTransform(_treeRect.Width / _treeArtSize.Width, _treeRect.Height / _treeArtSize.Height));
+                dc.DrawDrawing(_treeArt);
+                dc.Pop();
+                dc.Pop();
+            }
+
             // 后面的窗口先画，前面的盖上去
             var ordered = _surfaces.OrderByDescending(x => x.Z).ToList();
             for (int s = 0; s < ordered.Count; s++) RenderPile(dc, ordered[s]);
 
             for (int i = 0; i < _falling.Count; i++) RenderFalling(dc, _falling[i]);
 
-            for (int i = 0; i < _petals.Count; i++)
+            // 按景深分层画，每层只用设一次透明度
+            for (int layer = 0; layer < _petalArt.Length; layer++)
             {
-                var p = _petals[i];
-                Drawing sprite = _sprites[p.Layer][p.AngleIdx][p.ColorIdx];
+                dc.PushOpacity(LayerAlpha[layer]);
 
-                TranslateTransform transform = p.Transform;
-                transform.X = p.X;
-                transform.Y = p.Y;
+                for (int i = 0; i < _petals.Count; i++)
+                {
+                    var p = _petals[i];
+                    if (p.Layer != layer) continue;
 
-                dc.PushTransform(transform);
-                dc.DrawDrawing(sprite);
+                    Drawing art = RealisticPetals ? _petalArt[layer] : _vectorArt[layer][p.ColorIdx];
+
+                    p.Rotate.Angle = p.Angle;
+
+                    TranslateTransform transform = p.Transform;
+                    transform.X = p.X;
+                    transform.Y = p.Y;
+
+                    dc.PushTransform(p.Rotate);
+                    dc.PushTransform(transform);
+                    dc.DrawDrawing(art);
+                    dc.Pop();
+                    dc.Pop();
+                }
+
                 dc.Pop();
             }
 
@@ -885,7 +1085,9 @@ namespace SakuraIsComing
 
         private void RenderSpark(DrawingContext dc, Spark s)
         {
-            Drawing sprite = _sprites[s.Layer][0][s.ColorIdx];
+            Drawing sprite = RealisticPetals
+                ? _petalArt[Math.Min(s.Layer, _petalArt.Length - 1)]
+                : _vectorArt[Math.Min(s.Layer, _vectorArt.Length - 1)][_rng.Next(Palette.Length)];
 
             dc.PushTransform(new TranslateTransform(s.X, s.Y));
             dc.PushTransform(new RotateTransform(s.Angle));
@@ -894,56 +1096,47 @@ namespace SakuraIsComing
             dc.Pop();
         }
 
-        private static Drawing[][][] BuildSprites()
+        private static Drawing[] LoadPetalArt()
         {
-            var result = new Drawing[LayerSize.Length][][];
+            var result = new Drawing[LayerSize.Length];
+            var source = LoadImage("pack://application:,,,/assets/petal.png");
 
             for (int l = 0; l < LayerSize.Length; l++)
             {
-                result[l] = new Drawing[Angles.Length][];
+                double w = LayerSize[l];
+                double h = w * source.PixelHeight / source.PixelWidth;
 
-                for (int a = 0; a < Angles.Length; a++)
-                {
-                    result[l][a] = new Drawing[Palette.Length];
+                var group = new DrawingGroup();
+                group.Children.Add(new ImageDrawing(source, new Rect(-w / 2, -h / 2, w, h)));
+                group.Freeze();
 
-                    for (int c = 0; c < Palette.Length; c++)
-                    {
-                        double w = LayerSize[l];
-                        double h = w * 1.35;
-
-                        var geometry = BuildPetalGeometry(w, h);
-                        var brush = new SolidColorBrush(Palette[c]) { Opacity = LayerAlpha[l] };
-                        brush.Freeze();
-
-                        var group = new DrawingGroup();
-                        group.Children.Add(new GeometryDrawing(brush, null, geometry));
-                        group.Transform = new RotateTransform(Angles[a]);
-                        group.Freeze();
-
-                        result[l][a][c] = group;
-                    }
-                }
+                result[l] = group;
             }
 
             return result;
         }
 
-        private static Geometry BuildPetalGeometry(double w, double h)
+        private Drawing? LoadTreeArt()
         {
-            var geometry = new StreamGeometry();
+            var source = LoadImage("pack://application:,,,/assets/sakura_tree.png");
+            _treeArtSize = new Size(source.PixelWidth, source.PixelHeight);
 
-            using (var ctx = geometry.Open())
-            {
-                var top = new Point(0, -h / 2);
-                var bottom = new Point(0, h / 2);
+            var group = new DrawingGroup();
+            group.Children.Add(new ImageDrawing(source, new Rect(0, 0, source.PixelWidth, source.PixelHeight)));
+            group.Freeze();
 
-                ctx.BeginFigure(top, true, true);
-                ctx.BezierTo(new Point(w / 2, -h / 5), new Point(w / 2, h / 4), bottom, true, false);
-                ctx.BezierTo(new Point(-w / 2, h / 4), new Point(-w / 2, -h / 5), top, true, false);
-            }
+            return group;
+        }
 
-            geometry.Freeze();
-            return geometry;
+        private static BitmapSource LoadImage(string uri)
+        {
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.UriSource = new Uri(uri, UriKind.Absolute);
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.EndInit();
+            image.Freeze();
+            return image;
         }
 
         private static Brush[] BuildPileBrushes()

@@ -10,6 +10,8 @@ namespace SakuraIsComing
         private readonly ToolStripMenuItem _pauseItem;
         private readonly ToolStripMenuItem _densityParent;
         private readonly ToolStripMenuItem[] _densityItems;
+        private readonly ToolStripMenuItem _treeItem;
+        private readonly ToolStripMenuItem _styleItem;
 
         private MainWindow? _window;
 
@@ -48,6 +50,24 @@ namespace SakuraIsComing
             var clearItem = new ToolStripMenuItem("清空花瓣");
             clearItem.Click += (s, e) => _window?.ClearAll();
 
+            _treeItem = new ToolStripMenuItem("显示樱花树");
+            _treeItem.Click += (s, e) =>
+            {
+                if (_window == null) return;
+                _window.Settings.ShowTree = !_window.Settings.ShowTree;
+                _window.ApplySettings();
+                RefreshLabels();
+            };
+
+            _styleItem = new ToolStripMenuItem("写实花瓣");
+            _styleItem.Click += (s, e) =>
+            {
+                if (_window == null) return;
+                _window.Settings.RealisticPetals = !_window.Settings.RealisticPetals;
+                _window.ApplySettings();
+                RefreshLabels();
+            };
+
             var quitItem = new ToolStripMenuItem("退出");
             quitItem.Click += (s, e) =>
             {
@@ -58,6 +78,8 @@ namespace SakuraIsComing
             var menu = new ContextMenuStrip();
             menu.Items.Add(_pauseItem);
             menu.Items.Add(_densityParent);
+            menu.Items.Add(_treeItem);
+            menu.Items.Add(_styleItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(clearItem);
             menu.Items.Add(new ToolStripSeparator());
@@ -83,6 +105,8 @@ namespace SakuraIsComing
             if (_window == null) return;
 
             _pauseItem.Text = _window.Settings.Paused ? "继续飘落" : "暂停飘落";
+            _treeItem.Checked = _window.Settings.ShowTree;
+            _styleItem.Checked = _window.Settings.RealisticPetals;
 
             for (int i = 0; i < _densityItems.Length; i++)
             {
