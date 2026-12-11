@@ -301,7 +301,7 @@ namespace SakuraIsComing
                 p.X += (p.VX + swaySpeed) * dt;
                 p.Y += p.VY * dt;
                 p.Angle += p.Spin * dt;
-                p.VX *= 1 - Math.Min(0.9, 1.6 * dt);
+                p.VX *= 1 - Math.Min(0.9, 1.8 * dt);
                 p.VY += (p.FromTree ? 34 : 0) * dt;
 
                 // 鼠标靠近时花瓣被轻轻推开、慢慢打旋，像被手拨了一下，不会弹飞
@@ -321,9 +321,9 @@ namespace SakuraIsComing
                         p.VY += dy / d * f * f * 120 * dt;
                         p.Spin += (dx >= 0 ? 1 : -1) * f * 90 * dt;
 
-                        if (p.VX > 240) p.VX = 240;
-                        if (p.VX < -240) p.VX = -240;
-                        if (p.VY < -180) p.VY = -180;
+                        if (p.VX > 170) p.VX = 170;
+                        if (p.VX < -170) p.VX = -170;
+                        if (p.VY < -140) p.VY = -140;
                     }
                 }
 
@@ -365,8 +365,13 @@ namespace SakuraIsComing
                     // 这一处已经堆满，就让花瓣继续往下落，最终落到地面
                     if (surf.Heights[bin] >= Surface.MaxHeight - 1) return false;
 
-                    surf.Heights[bin] = Math.Min(Surface.MaxHeight, surf.Heights[bin] + 1.1);
-                    Spread(surf, bin, 0.35);
+                    // 堆得越高加得越慢：矮的时候一朵一朵攒，高了就慢慢往上顶
+                    double current = surf.Heights[bin];
+                    double room = Math.Max(0, 1 - current / Surface.MaxHeight);
+                    double amount = 1.1 * (0.18 + 0.82 * Math.Pow(room, 1.4));
+
+                    surf.Heights[bin] = Math.Min(Surface.MaxHeight, current + amount);
+                    Spread(surf, bin, 0.35 * (0.4 + 0.6 * room));
                     return true;
                 }
             }
@@ -656,11 +661,11 @@ namespace SakuraIsComing
                 ColorIdx = _rng.Next(Palette.Length),
                 Phase = _rng.NextDouble() * Math.PI * 2,
                 PhaseSpeed = 0.7 + _rng.NextDouble() * 1.1,
-                Sway = 14 + layer * 16,
+                Sway = 5 + layer * 5,
                 VY = 48 + layer * 26 + _rng.NextDouble() * 32,
-                VX = (_rng.NextDouble() - 0.5) * 18,
+                VX = (_rng.NextDouble() - 0.5) * 6,
                 Angle = _rng.NextDouble() * 360,
-                Spin = (_rng.NextDouble() - 0.5) * 150
+                Spin = (_rng.NextDouble() - 0.5) * 70
             };
 
             SpawnPosition(p, scatter);
@@ -685,11 +690,15 @@ namespace SakuraIsComing
                 return;
             }
 
-            if (ShowTree && !_treeCrown.IsEmpty && _rng.NextDouble() < 0.55)
+            if (ShowTree && !_treeCrown.IsEmpty && _rng.NextDouble() < 0.28)
             {
                 p.FromTree = true;
                 p.X = _treeCrown.Left + _rng.NextDouble() * _treeCrown.Width;
                 p.Y = _treeCrown.Top + _rng.NextDouble() * _treeCrown.Height;
+
+                // 从树冠飘出来时几乎垂直往下，只带一点点偏移
+                p.VX += _rng.NextDouble() * 16;
+                p.VY = 30 + _rng.NextDouble() * 30;
                 return;
             }
 
