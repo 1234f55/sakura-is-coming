@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -96,21 +97,6 @@ namespace SakuraIsComing
         public int ColorIdx;
     }
 
-    internal sealed class Cat
-    {
-        public bool Alive;
-        public double X;
-        public double Y;
-        public double Dir = 1;
-        public double Speed = 85;
-        public double Bob;
-        public double TargetX;
-        public double SitTimer;
-        public bool Sitting;
-        public bool HasSat;
-        public double Life;
-    }
-
     internal struct MouseState
     {
         public double X;
@@ -134,25 +120,16 @@ namespace SakuraIsComing
         private readonly Drawing[][][] _sprites;
         private readonly Brush[] _pileBrushes;
 
-        private readonly Brush _catBody;
-        private readonly Brush _catEarInner;
-        private readonly Brush _catEye;
-        private readonly Brush _catNose;
-        private readonly Pen _catOutline;
-        private readonly Pen _catTailPen;
-        private readonly Pen _catLinePen;
-        private readonly Brush _catBlush;
-        private readonly Brush _catShadow;
-
         private double _windTime;
         private int _windDir = 1;
-        private double _catTimer = 18;
-        private Cat _cat = new Cat();
+
+        private static readonly bool Dbg = Environment.GetEnvironmentVariable("SAKURA_DEBUG") == "1";
+        private readonly StringBuilder _dbgSb = new StringBuilder();
+        private int _dbgFrame;
 
         public double Width { get; private set; } = 1920;
         public double Height { get; private set; } = 1080;
         public int TargetCount { get; set; } = 500;
-        public bool CatEnabled { get; set; } = true;
 
         private static readonly Color[] Palette =
         {
@@ -172,19 +149,6 @@ namespace SakuraIsComing
         {
             _sprites = BuildSprites();
             _pileBrushes = BuildPileBrushes();
-
-            _catBody = Frozen(Color.FromRgb(0xFF, 0xF7, 0xF2));
-            _catEarInner = Frozen(Color.FromRgb(0xFF, 0xC9, 0xD8));
-            _catEye = Frozen(Color.FromRgb(0x5B, 0x4B, 0x4F));
-            _catNose = Frozen(Color.FromRgb(0xFF, 0x9F, 0xB5));
-            _catOutline = FrozenPen(Color.FromRgb(0xB2, 0x8C, 0x7C), 1.8);
-            _catTailPen = FrozenPen(Color.FromRgb(0xE9, 0xCF, 0xC2), 4.2);
-            _catLinePen = FrozenPen(Color.FromRgb(0x5B, 0x4B, 0x4F), 1.2);
-            _catBlush = Frozen(Color.FromArgb(0x66, 0xFF, 0x9F, 0xB5));
-            _catShadow = Frozen(Color.FromArgb(0x22, 0x7A, 0x5A, 0x5A));
-
-            // 调试用：设置环境变量 SAKURA_CAT_NOW=1 可以让小猫马上出来
-            if (Environment.GetEnvironmentVariable("SAKURA_CAT_NOW") == "1") _catTimer = 0.5;
         }
 
         private static Brush Frozen(Color color)
@@ -235,12 +199,6 @@ namespace SakuraIsComing
 
         public bool IsWinding => _windTime > 0;
 
-        public void CallCat()
-        {
-            if (!CatEnabled) return;
-            SpawnCat();
-        }
-
         // ---------------------------------------------------------------- update
 
         public void Update(double dt, MouseState mouse)
@@ -259,8 +217,6 @@ namespace SakuraIsComing
             UpdatePetals(dt, wind);
             UpdateSparks(dt);
             UpdateFalling(dt);
-
-            if (CatEnabled) UpdateCat(dt);
 
             if (wind > 0.01) BlowPiles(dt, wind);
             else if (mouse.Speed > 35) GatherPile(dt, mouse);
@@ -558,110 +514,6 @@ namespace SakuraIsComing
             }
         }
 
-        // -------------------------------------------------------------------- 猫
-
-        public void SpawnCat()
-        {
-            if (_cat.Alive) return;
-
-            bool fromLeft = _rng.Next(2) == 0;
-            var ground = _surfaces.FirstOrDefault(s => s.Hwnd == IntPtr.Zero);
-
-            _cat = new Cat
-            {
-                Alive = true,
-                X = fromLeft ? -70 : Width + 70,
-                Dir = fromLeft ? 1 : -1,
-                TargetX = Width * (0.28 + _rng.NextDouble() * 0.44),
-                Speed = 78 + _rng.NextDouble() * 28,
-                Life = 40,
-                Y = Math.Min(ground?.Y ?? Height, Height - 26)
-            };
-        }
-
-        private void UpdateCat(double dt)
-        {
-            if (!_cat.Alive)
-            {
-                _catTimer -= dt;
-                if (_catTimer <= 0) SpawnCat();
-                return;
-            }
-
-            var cat = _cat;
-            var ground = _surfaces.FirstOrDefault(s => s.Hwnd == IntPtr.Zero);
-            if (ground != null) cat.Y = Math.Min(ground.Y, Height - 26);
-
-            if (cat.Sitting)
-            {
-                cat.SitTimer -= dt;
-                cat.Bob += dt * 3;
-                if (cat.SitTimer <= 0)
-                {
-                    cat.Sitting = false;
-                    cat.TargetX = cat.Dir > 0 ? Width + 90 : -90;
-                }
-                return;
-            }
-
-            double dx = cat.TargetX - cat.X;
-
-            if (Math.Abs(dx) < 5)
-            {
-                if (!cat.HasSat)
-                {
-                    cat.Sitting = true;
-                    cat.HasSat = true;
-                    cat.SitTimer = 2.0 + _rng.NextDouble() * 2.0;
-                }
-                else
-                {
-                    cat.Alive = false;
-                    _catTimer = 26 + _rng.NextDouble() * 42;
-                }
-                return;
-            }
-
-            cat.Dir = Math.Sign(dx);
-            cat.X += cat.Dir * cat.Speed * dt;
-            cat.Bob += dt * 9;
-
-            PressSnowUnderCat(cat, dt);
-
-            if (cat.X < -120 || cat.X > Width + 120)
-            {
-                cat.Alive = false;
-                _catTimer = 26 + _rng.NextDouble() * 42;
-            }
-        }
-
-        private void PressSnowUnderCat(Cat cat, double dt)
-        {
-            var ground = _surfaces.FirstOrDefault(s => s.Hwnd == IntPtr.Zero);
-            if (ground == null) return;
-
-            int center = (int)((cat.X - ground.Left) / Surface.BinWidth);
-            const int span = 3;
-
-            for (int i = center - span; i <= center + span; i++)
-            {
-                if (i < 0 || i >= ground.Bins) continue;
-                if (!ground.IsVisibleAt(i)) continue;
-
-                double before = ground.Heights[i];
-                if (before < 0.8) continue;
-
-                double falloff = 1 - Math.Abs(i - center) / (span + 1.0);
-                double take = before * Math.Min(1, falloff * 3.0 * dt);
-                ground.Heights[i] = Math.Max(0, before - take);
-
-                if (take > 0.5 && _rng.NextDouble() < 0.45)
-                {
-                    AddSpark(cat.X + (_rng.NextDouble() - 0.5) * 22, ground.Y - before + 2, 0.65);
-                }
-            }
-        }
-
         private Petal CreatePetal(bool scatter)
         {
             int layer = PickLayer();
@@ -720,6 +572,8 @@ namespace SakuraIsComing
             var windows = new List<(IntPtr Hwnd, Bounds B)>();
             int z = 0;
 
+            if (Dbg) _dbgSb.Clear();
+
             NativeMethods.EnumWindows((hwnd, l) =>
             {
                 // EnumWindows 的顺序就是前后次序，先出来的在最前面
@@ -742,6 +596,12 @@ namespace SakuraIsComing
                     return true;
                 }
 
+                // 被 DWM 藏起来的窗口（UWP 退到后台、虚拟桌面切换）肉眼看不见，
+                // 但它仍有坐标，花堆上去就成了半空中一条莫名其妙的花带
+                int cloaked = 0;
+                NativeMethods.DwmGetWindowAttribute(hwnd, NativeMethods.DWMWA_CLOAKED, out cloaked, sizeof(int));
+                if (cloaked != 0) return true;
+
                 NativeMethods.RECT r;
                 int hr = NativeMethods.DwmGetWindowAttribute(hwnd, NativeMethods.DWMWA_EXTENDED_FRAME_BOUNDS,
                     out r, Marshal.SizeOf<NativeMethods.RECT>());
@@ -758,6 +618,17 @@ namespace SakuraIsComing
                 double bottom = Math.Min(Height, (r.Bottom - virtualTopPx) / dpiScale);
 
                 if (right - left < 140) return true;
+
+                // 铺满整块屏幕的窗口（最大化、全屏视频、游戏）不接花瓣：
+                // 花瓣堆在屏幕最上沿会直接压住画面，很难看，让它们落到底部去
+                bool fullscreen = right - left > Width * 0.92 && bottom - top > Height * 0.92;
+
+                if (Dbg)
+                {
+                    _dbgSb.AppendLine($"{cls} [{hwnd}] {left:F0},{top:F0}-{right:F0},{bottom:F0} {(fullscreen ? "SKIP-FULL" : "KEEP")}");
+                }
+
+                if (fullscreen) return true;
 
                 windows.Add((hwnd, new Bounds
                 {
@@ -854,6 +725,17 @@ namespace SakuraIsComing
             }
 
             ApplyOcclusion(windows.Select(x => x.B).ToList());
+
+            if (Dbg && (++_dbgFrame % 3 == 0))
+            {
+                _dbgSb.AppendLine($"--- surfaces W={Width:F0} H={Height:F0} dpi={dpiScale:F2} ---");
+                foreach (var s in _surfaces)
+                {
+                    _dbgSb.AppendLine($"  surf {s.Hwnd} L={s.Left:F0} R={s.Right:F0} Y={s.Y:F0} max={s.Max():F1}");
+                }
+                try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "sakura_dbg.txt"), _dbgSb.ToString()); }
+                catch { }
+            }
         }
 
         /// <summary>按前后次序算一遍：谁被前面的大窗口压住了。</summary>
@@ -929,8 +811,6 @@ namespace SakuraIsComing
             }
 
             for (int i = 0; i < _sparks.Count; i++) RenderSpark(dc, _sparks[i]);
-
-            RenderCat(dc);
         }
 
         private void RenderPile(DrawingContext dc, Surface surf)
@@ -995,95 +875,6 @@ namespace SakuraIsComing
             dc.DrawDrawing(sprite);
             dc.Pop();
             dc.Pop();
-        }
-
-        private void RenderCat(DrawingContext dc)
-        {
-            var cat = _cat;
-            if (!cat.Alive) return;
-
-            double dir = cat.Dir;
-            double bob = cat.Sitting ? 0 : Math.Sin(cat.Bob) * 1.3;
-            double x = cat.X;
-            double y = cat.Y;
-
-            double bodyY = y - 14 + bob;
-            double headX = x + dir * 15;
-            double headY = y - 24 + bob;
-
-            // 地面上的影子，让小猫不至于和浅色背景糊在一起
-            dc.DrawEllipse(_catShadow, null, new Point(x, y + 2), 21, 5);
-
-            // 尾巴
-            var tail = new StreamGeometry();
-            using (var ctx = tail.Open())
-            {
-                ctx.BeginFigure(new Point(x - dir * 15, bodyY + 1), false, false);
-                ctx.BezierTo(
-                    new Point(x - dir * 33, bodyY - 4),
-                    new Point(x - dir * 37, bodyY - 20),
-                    new Point(x - dir * 27, bodyY - 27), true, false);
-            }
-            tail.Freeze();
-            dc.DrawGeometry(null, _catTailPen, tail);
-
-            // 腿
-            double step = cat.Sitting ? 0 : Math.Sin(cat.Bob * 2) * 2.2;
-            dc.DrawEllipse(_catBody, _catOutline, new Point(x - 10, y - 4 + step), 3.4, 4.6);
-            dc.DrawEllipse(_catBody, _catOutline, new Point(x - 3, y - 4 - step), 3.4, 4.6);
-            dc.DrawEllipse(_catBody, _catOutline, new Point(x + 6, y - 4 - step), 3.4, 4.6);
-            dc.DrawEllipse(_catBody, _catOutline, new Point(x + 13, y - 4 + step), 3.4, 4.6);
-
-            // 身体
-            dc.DrawEllipse(_catBody, _catOutline, new Point(x, bodyY), 19, 12.5);
-
-            // 耳朵
-            var ears = new StreamGeometry();
-            using (var ctx = ears.Open())
-            {
-                ctx.BeginFigure(new Point(headX - 9, headY - 6), true, true);
-                ctx.LineTo(new Point(headX - 6, headY - 16), true, false);
-                ctx.LineTo(new Point(headX - 1, headY - 8), true, false);
-
-                ctx.BeginFigure(new Point(headX + 2, headY - 8), true, true);
-                ctx.LineTo(new Point(headX + 7, headY - 16), true, false);
-                ctx.LineTo(new Point(headX + 10, headY - 5), true, false);
-            }
-            ears.Freeze();
-            dc.DrawGeometry(_catBody, _catOutline, ears);
-
-            // 耳朵内衬
-            var inner = new StreamGeometry();
-            using (var ctx = inner.Open())
-            {
-                ctx.BeginFigure(new Point(headX - 7, headY - 8), true, true);
-                ctx.LineTo(new Point(headX - 6, headY - 13.5), true, false);
-                ctx.LineTo(new Point(headX - 3, headY - 9), true, false);
-            }
-            inner.Freeze();
-            dc.DrawGeometry(_catEarInner, null, inner);
-
-            // 头
-            dc.DrawEllipse(_catBody, _catOutline, new Point(headX, headY), 10.5, 9.8);
-
-            // 脸
-            bool blink = Math.Sin(cat.Bob * 0.7) > 0.97;
-            if (blink)
-            {
-                dc.DrawLine(_catLinePen, new Point(headX + dir * 2.5, headY - 1), new Point(headX + dir * 6, headY - 1));
-                dc.DrawLine(_catLinePen, new Point(headX - dir * 3, headY - 1.4), new Point(headX + dir * 0.5, headY - 1.4));
-            }
-            else
-            {
-                dc.DrawEllipse(_catEye, null, new Point(headX + dir * 4.2, headY - 1), 1.6, 1.9);
-                dc.DrawEllipse(_catEye, null, new Point(headX - dir * 1.2, headY - 1.4), 1.5, 1.8);
-            }
-
-            dc.DrawEllipse(_catNose, null, new Point(headX + dir * 8.5, headY + 2.6), 1.5, 1.2);
-
-            // 腮红
-            dc.DrawEllipse(_catBlush, null, new Point(headX + dir * 6.4, headY + 3.4), 3.4, 2.3);
-            dc.DrawEllipse(_catBlush, null, new Point(headX - dir * 3.7, headY + 3.4), 3.0, 2.1);
         }
 
         private static Drawing[][][] BuildSprites()

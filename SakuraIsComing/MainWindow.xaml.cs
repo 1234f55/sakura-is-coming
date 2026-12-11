@@ -174,11 +174,6 @@ namespace SakuraIsComing
             View.InvalidateVisual();
         }
 
-        public void CallCat()
-        {
-            _world.CallCat();
-        }
-
         private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
         {
             _timer?.Stop();

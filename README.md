@@ -14,11 +14,11 @@ Petals drift down over your Windows desktop, settle on the top edge of every win
 - **Drag a window** and the petals sitting on it slide off.
 - **Minimise or close a window** and the drift on top of it loses its support: the whole strip falls, lands on the window edge below or on the floor, and spreads out there.
 - **Drifts never bleed through other windows.** A small window tucked behind a big one only grows petals on the part that is actually visible.
+- **Full-screen and maximised windows stay clean.** Nothing piles on the top edge of a window that covers the whole screen — the petals just fall through to the floor.
 - **Click a drift** and petals at the contact point bounce up and rain back down, leaving a dent in the pile.
 - **Sweep the mouse sideways** across a drift and the petals gather under the cursor, slowly building a hill.
 - **Double-click anywhere** and a gust of wind sweeps the screen, blowing every drift away.
-- **A little cat wanders in** every half a minute or so, crunches through the drifts and stirs up petals. Call it over any time from the tray menu.
-- **Tray menu** — call the cat, pause, petal density (few / medium / lots), clear, quit.
+- **Tray menu** — pause, petal density (few / medium / lots), clear, quit.
 
 ## Download
 

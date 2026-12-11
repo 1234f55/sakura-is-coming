@@ -45,9 +45,6 @@ namespace SakuraIsComing
                 _densityParent.DropDownItems.Add(item);
             }
 
-            var catItem = new ToolStripMenuItem("叫只小猫来");
-            catItem.Click += (s, e) => _window?.CallCat();
-
             var clearItem = new ToolStripMenuItem("清空花瓣");
             clearItem.Click += (s, e) => _window?.ClearAll();
 
@@ -62,7 +59,6 @@ namespace SakuraIsComing
             menu.Items.Add(_pauseItem);
             menu.Items.Add(_densityParent);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add(catItem);
             menu.Items.Add(clearItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(quitItem);
