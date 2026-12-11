@@ -570,6 +570,8 @@ namespace SakuraIsComing
             NativeMethods.RECT trayRect, bool trayAtBottom)
         {
             var windows = new List<(IntPtr Hwnd, Bounds B)>();
+            // 遮挡用：所有看得见的窗口，包括全屏窗口——它虽然不接花瓣，但会挡住别人的花堆
+            var blockers = new List<Bounds>();
             int z = 0;
 
             if (Dbg) _dbgSb.Clear();
@@ -618,6 +620,15 @@ namespace SakuraIsComing
                 double bottom = Math.Min(Height, (r.Bottom - virtualTopPx) / dpiScale);
 
                 if (right - left < 140) return true;
+
+                blockers.Add(new Bounds
+                {
+                    Left = left,
+                    Right = right,
+                    Top = top,
+                    Bottom = bottom,
+                    Z = thisZ
+                });
 
                 // 铺满整块屏幕的窗口（最大化、全屏视频、游戏）不接花瓣：
                 // 花瓣堆在屏幕最上沿会直接压住画面，很难看，让它们落到底部去
@@ -724,14 +735,14 @@ namespace SakuraIsComing
                 if (moved) Soften(ground, 0.4);
             }
 
-            ApplyOcclusion(windows.Select(x => x.B).ToList());
+            ApplyOcclusion(blockers);
 
             if (Dbg && (++_dbgFrame % 3 == 0))
             {
                 _dbgSb.AppendLine($"--- surfaces W={Width:F0} H={Height:F0} dpi={dpiScale:F2} ---");
                 foreach (var s in _surfaces)
                 {
-                    _dbgSb.AppendLine($"  surf {s.Hwnd} L={s.Left:F0} R={s.Right:F0} Y={s.Y:F0} max={s.Max():F1}");
+                    _dbgSb.AppendLine($"  surf {s.Hwnd} L={s.Left:F0} R={s.Right:F0} Y={s.Y:F0} max={s.Max():F1} vis={s.Visible.Count(v => v)}/{s.Bins}");
                 }
                 try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "sakura_dbg.txt"), _dbgSb.ToString()); }
                 catch { }
@@ -741,10 +752,16 @@ namespace SakuraIsComing
         /// <summary>按前后次序算一遍：谁被前面的大窗口压住了。</summary>
         private void ApplyOcclusion(List<Bounds> windows)
         {
-            for (int s = 0; s < _surfaces.Count; s++)
+            foreach (var surf in _surfaces)
             {
-                var surf = _surfaces[s];
                 if (surf.Bins == 0) continue;
+
+                // 地面（任务栏顶那条线）永远画在最下面，不会被任何窗口挡住
+                if (surf.Hwnd == IntPtr.Zero)
+                {
+                    for (int i = 0; i < surf.Bins; i++) surf.Visible[i] = true;
+                    continue;
+                }
 
                 int selfZ = surf.Z;
 
@@ -758,7 +775,7 @@ namespace SakuraIsComing
                         var win = windows[w];
                         if (win.Z >= selfZ) continue;
                         if (cx < win.Left || cx > win.Right) continue;
-                        if (surf.Y < win.Top || surf.Y > win.Bottom) continue;
+                        if (surf.Y < win.Top || surf.Y >= win.Bottom) continue;
 
                         covered = true;
                         break;
