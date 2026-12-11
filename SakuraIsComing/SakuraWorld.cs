@@ -304,29 +304,33 @@ namespace SakuraIsComing
                 p.VX *= 1 - Math.Min(0.9, 1.6 * dt);
                 p.VY += (p.FromTree ? 34 : 0) * dt;
 
-                // 鼠标靠近时花瓣被推开、打旋，像真的被手拨开一样
+                // 鼠标靠近时花瓣被轻轻推开、慢慢打旋，像被手拨了一下，不会弹飞
                 if (!mouse.Outside)
                 {
                     double dx = p.X - mouse.X;
                     double dy = p.Y - mouse.Y;
                     double d2 = dx * dx + dy * dy;
-                    const double radius = 88;
+                    const double radius = 64;
 
                     if (d2 < radius * radius)
                     {
                         double d = Math.Sqrt(d2) + 0.001;
                         double f = 1 - d / radius;
 
-                        p.VX += dx / d * f * f * 2600 * dt;
-                        p.VY += dy / d * f * f * 700 * dt;
-                        p.Spin += (dx >= 0 ? 1 : -1) * f * 300 * dt;
+                        p.VX += dx / d * f * f * 460 * dt;
+                        p.VY += dy / d * f * f * 120 * dt;
+                        p.Spin += (dx >= 0 ? 1 : -1) * f * 90 * dt;
+
+                        if (p.VX > 240) p.VX = 240;
+                        if (p.VX < -240) p.VX = -240;
+                        if (p.VY < -180) p.VY = -180;
                     }
                 }
 
                 if (wind > 0.01)
                 {
-                    p.X += _windDir * 1500 * wind * dt;
-                    p.Y -= 90 * wind * dt;
+                    p.X += _windDir * 1050 * wind * dt;
+                    p.Y -= 70 * wind * dt;
                 }
 
                 if (TryDeposit(p))
@@ -531,10 +535,10 @@ namespace SakuraIsComing
                 {
                     X = cx,
                     Y = cy,
-                    VX = hx * 15,
-                    VY = hy * 15,
+                    VX = hx * 11,
+                    VY = hy * 11,
                     Angle = _rng.NextDouble() * 360,
-                    Spin = (_rng.NextDouble() - 0.5) * 520,
+                    Spin = (_rng.NextDouble() - 0.5) * 220,
                     Life = 1.5 + _rng.NextDouble() * 1.0,
                     Layer = _rng.Next(1, 3)
                 });
@@ -546,12 +550,12 @@ namespace SakuraIsComing
         {
             if (_petals.Count == 0) return;
 
-            for (int k = 0; k < 24; k++)
+            for (int k = 0; k < 14; k++)
             {
                 var p = _petals[_rng.Next(_petals.Count)];
-                p.VY -= 26 + _rng.NextDouble() * 46;
-                p.VX += (_rng.NextDouble() - 0.5) * 46;
-                p.Spin += (_rng.NextDouble() - 0.5) * 120;
+                p.VY -= 10 + _rng.NextDouble() * 20;
+                p.VX += (_rng.NextDouble() - 0.5) * 26;
+                p.Spin += (_rng.NextDouble() - 0.5) * 40;
             }
         }
 
